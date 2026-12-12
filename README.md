@@ -8,7 +8,6 @@ Cotizador de consumo eléctrico domiciliario. Proyecto ABPro – Funciones y Mat
 2. **Comparar escenarios.** Edita las horas del escenario alternativo. La app toma las horas actuales de «Mis artefactos». Para obtener los kWh mensuales, pondera cada columna de la matriz de horas por los días de uso del artefacto y multiplica por el vector de potencias en kW.
 3. **Proyección anual.** Elige el alza mensual de la tarifa y la cantidad de meses. El costo de la energía sigue una sucesión geométrica y el mismo cargo fijo se suma cada mes.
 4. **Comparar con mi boleta.** Ingresa los kWh de la boleta del mismo período. La alerta aparece si el consumo de la boleta supera en más del 15 % el estimado. La diferencia indica que conviene revisar los datos ingresados.
-5. **Historial.** Elige una fecha del mes y presiona **Guardar mes**. El registro incluye el consumo estimado, el consumo de la boleta si se ingresó, los días del período, la tarifa, el cargo fijo y el costo estimado. Guardar el mismo mes actualiza su registro. Presiona **Descargar historial CSV** antes de cerrar la app para conservar una copia. El CSV se exporta en UTF‑8, con punto y coma como separador de columnas y coma decimal.
 
 Al cargar el ejemplo del ABPro con un período de 30 días, obtendrás 211,2 kWh de uso actual y 148,2 kWh de uso alternativo. A $293,3/kWh, el ahorro de 63 kWh equivale a aproximadamente $18.478.
 

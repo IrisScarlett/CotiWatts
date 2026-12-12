@@ -1,4 +1,3 @@
-from datetime import date
 import json
 from pathlib import Path
 import unittest
@@ -39,7 +38,10 @@ class CotiWattsTest(unittest.TestCase):
         app = abrir_app()
         self.assertFalse(app.exception)
         self.assertFalse(app.metric)
-        self.assertTrue(app.button(key="guardar_mes").disabled)
+        self.assertEqual(
+            [tab.label for tab in app.tabs],
+            ["Mis artefactos", "Comparar escenarios", "Proyección anual", "Comparar con mi boleta"],
+        )
         self.assertEqual(app.text_input(key="nuevo_nombre").proto.placeholder, "Ej. Refrigerador")
         placeholders = {
             "nueva_potencia": "Ej. 150", "nuevas_horas": "Ej. 8", "nuevos_dias": "Ej. 30", "nuevas_unidades": "Ej. 1",
@@ -94,7 +96,6 @@ class CotiWattsTest(unittest.TestCase):
     def test_horas_invalidas_excluyen_solo_al_artefacto_afectado(self):
         self.editar_filas(self.clave_artefactos(), {0: {"Horas/día": 25.0}})
         self.assertEqual(self.metricas()["Consumo mensual"], "91,2 kWh")
-        self.assertFalse(self.app.button(key="guardar_mes").disabled)
         self.assertIn("artefacto n.º 1", self.app.warning[0].value)
         self.assertIn("entre 0 y 24", self.app.warning[0].value)
 
@@ -132,26 +133,3 @@ class CotiWattsTest(unittest.TestCase):
         self.ingresar_numero("Consumo real según la boleta (kWh)", 242.89)
         self.app.run()
         self.assertIn("supera en más de un 15 %", self.app.warning[0].value)
-
-    def test_historial_guarda_varios_meses_y_actualiza_sin_duplicar(self):
-        self.app.date_input[0].set_value(date(2026, 10, 20))
-        self.app.button(key="guardar_mes").click().run()
-        self.assertIsNone(self.app.session_state["historial"]["2026-10"]["Consumo en boleta (kWh)"])
-
-        self.app.date_input[0].set_value(date(2026, 11, 10))
-        self.ingresar_numero("Consumo real según la boleta (kWh)", 250.0)
-        self.app.button(key="guardar_mes").click().run()
-        self.ingresar_numero("Consumo real según la boleta (kWh)", 240.0)
-        self.app.button(key="guardar_mes").click().run()
-
-        self.assertFalse(self.app.exception)
-        historial = self.app.session_state["historial"]
-        self.assertEqual(set(historial), {"2026-10", "2026-11"})
-        self.assertEqual(historial["2026-11"]["Consumo en boleta (kWh)"], 240.0)
-        self.assertAlmostEqual(historial["2026-11"]["Costo estimado ($)"], 49843.2)
-        self.assertEqual(len(self.app.get("download_button")), 1)
-
-    def test_historial_con_fecha_borrada(self):
-        self.app.date_input[0].set_value(None).run()
-        self.assertFalse(self.app.exception)
-        self.assertTrue(self.app.button(key="guardar_mes").disabled)

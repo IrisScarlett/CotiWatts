@@ -18,7 +18,7 @@ import streamlit as st
 
 from calculos import (
     CONSUMO, COSTO, DIAS, HORAS, NOMBRE, POTENCIA, UNIDADES,
-    historial_csv, matrices_escenarios, preparar_artefactos, proyectar_gasto,
+    matrices_escenarios, preparar_artefactos, proyectar_gasto,
 )
 
 st.set_page_config(page_title="CotiWatts", page_icon="⚡", layout="wide")
@@ -142,8 +142,8 @@ dias_periodo = st.sidebar.number_input(
 st.title("⚡ CotiWatts")
 st.write("Estima cuánto gastas en electricidad y descubre qué artefactos consumen más.")
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs(
-    ["Mis artefactos", "Comparar escenarios", "Proyección anual", "Comparar con mi boleta", "Historial"]
+tab1, tab2, tab3, tab4 = st.tabs(
+    ["Mis artefactos", "Comparar escenarios", "Proyección anual", "Comparar con mi boleta"]
 )
 
 # ---------------------------------------------------------------------------
@@ -299,7 +299,7 @@ def mostrar_comparacion(estimado):
     )
     if estimado is None:
         st.info("Agrega al menos un artefacto completo en «Mis artefactos» para comparar.")
-        return real
+        return
 
     limite = MARGEN_ALERTA * estimado
 
@@ -318,43 +318,10 @@ def mostrar_comparacion(estimado):
             st.info("La boleta es más de un 15 % menor que la estimación. Revisa las potencias y los tiempos de uso.")
         else:
             st.success("La diferencia está dentro del margen de comparación del proyecto.")
-    return real
 
 
 with tab4:
-    real = mostrar_comparacion(total_kwh)
-
-
-# ---------------------------------------------------------------------------
-# 5. Historial de comparaciones mensuales
-# ---------------------------------------------------------------------------
-with tab5:
-    st.subheader("Historial mensual")
-    st.caption("Elige una fecha del mes que quieres registrar. Guarda la estimación actual junto al consumo de la "
-               "boleta si lo ingresaste. Guardar el mismo mes actualiza su registro.")
-    fecha = st.date_input("Fecha del mes a registrar")
-    historial = st.session_state.setdefault("historial", {})
-    puede_guardar = fecha is not None and total_kwh is not None
-    if st.button("Guardar mes", key="guardar_mes", disabled=not puede_guardar):
-        periodo = fecha.strftime("%Y-%m")
-        historial[periodo] = {
-            "Mes": periodo,
-            "Días del período": dias_periodo,
-            "Consumo estimado (kWh)": total_kwh,
-            "Consumo en boleta (kWh)": real,
-            "Tarifa ($/kWh)": tarifa,
-            "Cargo fijo ($)": cargo_fijo,
-            "Costo estimado ($)": total_costo,
-        }
-        st.success(f"Registro de {periodo} guardado en esta sesión.")
-    if historial:
-        registros = pd.DataFrame(historial.values()).sort_values("Mes")
-        st.dataframe(registros, hide_index=True, width="stretch")
-        st.caption("Descarga el CSV antes de cerrar la aplicación para conservar los registros de esta sesión.")
-        st.download_button(
-            "Descargar historial CSV", historial_csv(registros), "cotiwatts_historial.csv",
-            mime="text/csv", on_click="ignore",
-        )
+    mostrar_comparacion(total_kwh)
 
 st.divider()
 st.caption("CotiWatts · Proyecto ABPro, Funciones y Matrices (MVFM01), INACAP. "

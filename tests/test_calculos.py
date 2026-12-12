@@ -1,4 +1,3 @@
-import io
 import unittest
 
 import numpy as np
@@ -6,7 +5,7 @@ import pandas as pd
 
 from calculos import (
     CONSUMO, COSTO, DIAS, HORAS, POTENCIA, UNIDADES,
-    historial_csv, matrices_escenarios, preparar_artefactos, proyectar_gasto,
+    matrices_escenarios, preparar_artefactos, proyectar_gasto,
 )
 
 
@@ -69,17 +68,3 @@ class CalculosTest(unittest.TestCase):
         meses, total = proyectar_gasto(100, 250, 5000, 0, 12)
         np.testing.assert_allclose(meses, np.full(12, 30000))
         self.assertEqual(total, 360000)
-
-    def test_csv_con_decimales_y_datos_opcionales(self):
-        datos = pd.DataFrame({
-            "Mes": ["2026-10", "2026-11"],
-            "Días del período": [30, 30],
-            "Consumo estimado (kWh)": [211.2, 151.2],
-            "Consumo en boleta (kWh)": [None, 170.0],
-            "Tarifa ($/kWh)": [293.3, 293.3],
-        })
-        contenido = historial_csv(datos)
-        self.assertTrue(contenido.startswith(b"\xef\xbb\xbf"))
-        self.assertIn(";211,200000;;293,300000", contenido.decode("utf-8-sig"))
-        restaurados = pd.read_csv(io.BytesIO(contenido), sep=";", decimal=",", encoding="utf-8-sig")
-        pd.testing.assert_frame_equal(restaurados, datos)

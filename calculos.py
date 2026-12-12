@@ -82,8 +82,3 @@ def proyectar_gasto(consumo_kwh, tarifa, cargo_fijo, tasa, meses):
     gastos = energia_base * np.exp(np.arange(meses) * log_factor) + cargo_fijo
     suma = energia_base * math.expm1(meses * log_factor) / tasa + meses * cargo_fijo
     return gastos, suma
-
-
-def historial_csv(historial):
-    """Genera un CSV con encabezados acentuados y separadores aptos para planillas en Chile."""
-    return historial.to_csv(index=False, sep=";", decimal=",", float_format="%.6f").encode("utf-8-sig")
