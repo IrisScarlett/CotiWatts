@@ -16,12 +16,13 @@ class CalculosTest(unittest.TestCase):
             "Artefacto": ["Estufa", "Ampolleta", "Equipo sin uso"],
             POTENCIA: [2000, 100, 500],
             HORAS: [2.0, 4.0, 24.0],
-            DIAS: [15.0, np.nan, 0.0],
+            DIAS: [15.0, 30.0, 0.0],
             UNIDADES: [1, 2, 1],
-        })
+        }, index=[1, 2, 3])
 
-    def test_consumo_individual_con_dias_explicitos_y_por_defecto(self):
-        datos = preparar_artefactos(self.artefactos, 30, 293.3)
+    def test_consumo_individual_con_dias_explicitos(self):
+        datos, avisos = preparar_artefactos(self.artefactos, 30, 293.3)
+        self.assertFalse(avisos)
         self.assertEqual(datos[DIAS].tolist(), [15, 30, 0])
         np.testing.assert_allclose(datos[CONSUMO], [60, 24, 0])
         self.assertAlmostEqual(datos[COSTO].sum(), 24637.2)
@@ -31,19 +32,27 @@ class CalculosTest(unittest.TestCase):
                                (DIAS, -1), (DIAS, 31), (DIAS, 4.5)):
             with self.subTest(columna=columna, valor=valor):
                 artefactos = self.artefactos.copy()
-                artefactos.loc[0, columna] = valor
-                with self.assertRaises(ValueError):
-                    preparar_artefactos(artefactos, 30, 236)
+                artefactos.loc[1, columna] = valor
+                datos, avisos = preparar_artefactos(artefactos, 30, 236)
+                self.assertEqual(set(avisos), {1})
+                self.assertEqual(datos.index.tolist(), [2, 3])
+
+    def test_fila_incompleta_indica_todos_los_campos_ausentes(self):
+        artefactos = self.artefactos.copy()
+        artefactos.loc[2, ["Artefacto", HORAS, DIAS, UNIDADES]] = ["  ", np.nan, np.nan, np.nan]
+        datos, avisos = preparar_artefactos(artefactos, 30, 236)
+        self.assertEqual(avisos, {2: "faltan los valores de Artefacto, Horas/día, Días de uso, Unidades"})
+        self.assertEqual(datos.index.tolist(), [1, 3])
 
     def test_matrices_con_distintos_dias_de_uso(self):
-        datos = preparar_artefactos(self.artefactos, 30, 236)
+        datos, _ = preparar_artefactos(self.artefactos, 30, 236)
         horas, horas_mes, potencias = matrices_escenarios(datos, [1, 3, 0])
         np.testing.assert_allclose(horas @ potencias, [[16.8], [2.6]])
         np.testing.assert_allclose(horas_mes @ potencias, [[84], [48]])
         self.assertAlmostEqual((horas_mes @ potencias)[0, 0], datos[CONSUMO].sum())
 
     def test_horas_alternativas_invalidas(self):
-        datos = preparar_artefactos(self.artefactos, 30, 236)
+        datos, _ = preparar_artefactos(self.artefactos, 30, 236)
         for horas in ([1, 3], [-1, 3, 0], [25, 3, 0], [1, np.nan, 0], [1, np.inf, 0]):
             with self.subTest(horas=horas), self.assertRaises(ValueError):
                 matrices_escenarios(datos, horas)

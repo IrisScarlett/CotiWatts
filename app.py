@@ -17,7 +17,7 @@ import plotly.express as px
 import streamlit as st
 
 from calculos import (
-    CONSUMO, COSTO, DIAS, HORAS, POTENCIA, UNIDADES,
+    CONSUMO, COSTO, DIAS, HORAS, NOMBRE, POTENCIA, UNIDADES,
     historial_csv, matrices_escenarios, preparar_artefactos, proyectar_gasto,
 )
 
@@ -28,16 +28,17 @@ st.set_page_config(page_title="CotiWatts", page_icon="⚡", layout="wide")
 # ---------------------------------------------------------------------------
 ARTEFACTOS_EJEMPLO = pd.DataFrame(
     {
-        "Artefacto": ["Estufa eléctrica", "Hervidor eléctrico", "Plancha de ropa",
+        NOMBRE: ["Estufa eléctrica", "Hervidor eléctrico", "Plancha de ropa",
                       "Refrigerador", 'Televisor LED 43"', "Ampolleta tradicional"],
         POTENCIA: [2000, 1800, 1200, 150, 100, 60],
         HORAS: [2.0, 0.3, 0.5, 8.0, 4.0, 5.0],
-        DIAS: [np.nan] * 6,
+        DIAS: [30] * 6,
         UNIDADES: [1, 1, 1, 1, 1, 1],
     }
-)
+).astype({NOMBRE: "string", POTENCIA: "float64", HORAS: "float64", DIAS: "float64", UNIDADES: "float64"})
 MARGEN_ALERTA = 1.15
 HORAS_ALTERNATIVAS = "Horas/día alternativas"
+COLOR_GRAFICOS = "#B3450A"
 
 
 def pesos(valor: float) -> str:
@@ -50,35 +51,96 @@ def num(valor: float, dec: int = 1) -> str:
     return f"{valor:,.{dec}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
-def matriz_latex(matriz):
-    """Escribe las entradas con coma decimal, a una precisión de hasta seis decimales."""
-    filas = [
-        " & ".join(f"{valor:.6f}".rstrip("0").rstrip(".").replace(".", "{,}") for valor in fila)
-        for fila in matriz
-    ]
-    return r"\begin{bmatrix}" + r" \\ ".join(filas) + r"\end{bmatrix}"
+def guardar_lista_artefactos(artefactos, siguiente_numero):
+    """Conserva las ediciones al cambiar la cantidad de filas del editor."""
+    st.session_state.lista_artefactos = artefactos
+    st.session_state.siguiente_artefacto = siguiente_numero
+    st.session_state.revision_artefactos += 1
+    st.rerun()
+
+
+def formulario_artefacto(dias_periodo, abierto):
+    with st.expander("Agregar artefacto", expanded=abierto, icon=":material/add:"):
+        with st.form("nuevo_artefacto", clear_on_submit=True, border=False):
+            nombre = st.text_input(
+                "Nombre del artefacto", placeholder="Ej. Refrigerador", max_chars=80, key="nuevo_nombre",
+            )
+            izquierda, derecha = st.columns(2)
+            potencia = izquierda.number_input(
+                POTENCIA, min_value=0.0, step=1.0, value=None, placeholder="Ej. 150",
+                help="Busca el valor en watts (W) en la etiqueta del equipo.", key="nueva_potencia",
+            )
+            horas = derecha.number_input(
+                "Horas de uso al día", min_value=0.0, max_value=24.0, step=0.1, value=None,
+                placeholder="Ej. 8", key="nuevas_horas",
+            )
+            izquierda, derecha = st.columns(2)
+            dias = izquierda.number_input(
+                "Días de uso en el período", min_value=0, max_value=dias_periodo, step=1, value=None,
+                placeholder=f"Ej. {dias_periodo}", key="nuevos_dias",
+            )
+            unidades = derecha.number_input(
+                UNIDADES, min_value=1, step=1, value=None, placeholder="Ej. 1",
+                help="Cantidad de equipos iguales con los mismos horarios.", key="nuevas_unidades",
+            )
+            if st.form_submit_button("Agregar a mi lista", type="primary"):
+                return nombre, potencia, horas, dias, unidades
+
+
+def mostrar_lista_artefactos(dias_periodo, formulario):
+    artefactos = st.session_state.setdefault("lista_artefactos", ARTEFACTOS_EJEMPLO.iloc[:0].copy())
+    revision = st.session_state.setdefault("revision_artefactos", 0)
+    siguiente = st.session_state.setdefault("siguiente_artefacto", 1)
+
+    editados = artefactos
+    if not artefactos.empty:
+        st.subheader("Tu lista de artefactos")
+        st.caption("Haz doble clic en una celda para editarla. Para eliminar una fila, selecciónala y pulsa la papelera.")
+        editados = st.data_editor(
+            artefactos, num_rows="delete", width="stretch", hide_index=False,
+            placeholder="—", key=f"editor_artefactos_{revision}",
+            column_config={
+                "_index": st.column_config.NumberColumn("N.º", disabled=True),
+                NOMBRE: st.column_config.TextColumn(max_chars=80),
+                POTENCIA: st.column_config.NumberColumn(min_value=0.0, step=1.0),
+                HORAS: st.column_config.NumberColumn(min_value=0.0, max_value=24.0, step=0.1),
+                DIAS: st.column_config.NumberColumn(min_value=0, max_value=31, step=1, format="%d"),
+                UNIDADES: st.column_config.NumberColumn(min_value=1, step=1, format="%d"),
+            },
+        )
+
+    with formulario:
+        fila = formulario_artefacto(dias_periodo, abierto=editados.empty)
+        if fila is not None:
+            nuevo = pd.DataFrame([fila], columns=editados.columns, index=[siguiente]).astype(ARTEFACTOS_EJEMPLO.dtypes)
+            guardar_lista_artefactos(pd.concat([editados, nuevo]), siguiente + 1)
+
+        if editados.empty and st.button("Cargar datos de ejemplo", key="cargar_ejemplo"):
+            ejemplo = ARTEFACTOS_EJEMPLO.assign(**{DIAS: float(dias_periodo)})
+            ejemplo.index = pd.RangeIndex(siguiente, siguiente + len(ejemplo))
+            guardar_lista_artefactos(ejemplo, siguiente + len(ejemplo))
+    return editados
 
 
 # ---------------------------------------------------------------------------
 # Barra lateral: parámetros actualizables (para que la app se mantenga vigente)
 # ---------------------------------------------------------------------------
-st.sidebar.title("⚙️ Parámetros")
-st.sidebar.caption("Actualízalos con los datos de tu boleta. Así la app se mantiene vigente aunque cambien las tarifas.")
+st.sidebar.header("Parámetros de la boleta")
+st.sidebar.caption("Usa la tarifa y los días del período que quieres estimar.")
 tarifa = st.sidebar.number_input("Tarifa ($ por kWh)", min_value=1.0, value=236.0, step=1.0,
-                                 help="El valor inicial corresponde al ejemplo del ABPro. Revisa el valor en tu boleta.")
-cargo_fijo = st.sidebar.number_input("Cargo fijo mensual ($)", min_value=0.0, value=0.0, step=100.0)
+                                 help="Ingresa el precio final por kWh, con IVA incluido.")
+cargo_fijo = st.sidebar.number_input("Cargo fijo mensual ($)", min_value=0.0, value=0.0, step=100.0,
+                                     help="Ingresa el monto final del cargo fijo que figura en tu boleta.")
 dias_periodo = st.sidebar.number_input(
     "Días del período", min_value=1, max_value=31, value=30, step=1,
-    help="Se usa para los artefactos cuyo campo Días de uso está vacío.",
+    help="Cantidad de días del período de consumo. Los días de uso de cada artefacto deben estar dentro de este límite.",
 )
 
 # ---------------------------------------------------------------------------
 # Encabezado
 # ---------------------------------------------------------------------------
 st.title("⚡ CotiWatts")
-st.subheader("Cotizador de consumo eléctrico domiciliario")
-st.write("Descubre qué artefactos encarecen tu cuenta de luz, compara hábitos de ahorro, "
-         "proyecta tu gasto y revisa diferencias con tu boleta.")
+st.write("Estima cuánto gastas en electricidad y descubre qué artefactos consumen más.")
 
 tab1, tab2, tab3, tab4, tab5 = st.tabs(
     ["Mis artefactos", "Comparar escenarios", "Proyección anual", "Comparar con mi boleta", "Historial"]
@@ -88,66 +150,57 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs(
 # 1. Mis artefactos — función lineal
 # ---------------------------------------------------------------------------
 with tab1:
-    st.markdown("#### Ingresa tus artefactos")
-    st.caption("Usa la potencia en watts (W) de la etiqueta del artefacto. "
-               "Si dejas los días de uso en blanco, se usa el período completo. "
-               "Puedes agregar o borrar filas en la tabla.")
-    editados = st.data_editor(
-        ARTEFACTOS_EJEMPLO,
-        num_rows="dynamic",
-        width="stretch",
-        hide_index=True,
-        key="editor_artefactos",
-        column_config={
-            POTENCIA: st.column_config.NumberColumn(min_value=0, step=1),
-            HORAS: st.column_config.NumberColumn(min_value=0.0, max_value=24.0, step=0.1),
-            DIAS: st.column_config.NumberColumn(min_value=0, max_value=31, step=1),
-            UNIDADES: st.column_config.NumberColumn(min_value=1, step=1, default=1),
-        },
-    )
-    try:
-        datos = preparar_artefactos(editados, dias_periodo, tarifa)
-    except ValueError as error:
-        st.warning(str(error))
-        datos = None
+    st.caption("Ajusta la tarifa y los días del período en la barra lateral. "
+               "Agrega tus artefactos o carga un ejemplo para probar.")
+    formulario = st.container()
+    notificaciones = st.container()
+    editados = mostrar_lista_artefactos(dias_periodo, formulario)
+    datos, avisos = preparar_artefactos(editados, dias_periodo, tarifa)
+    if avisos:
+        notificaciones.warning("\n\n".join(
+            f"El artefacto n.º {numero} no se está considerando en el cálculo porque {motivo}."
+            for numero, motivo in avisos.items()
+        ))
 
-    if datos is not None:
+    total_kwh = None
+    if not datos.empty:
         total_kwh = float(datos[CONSUMO].sum())
         total_costo = float(datos[COSTO].sum()) + cargo_fijo
         datos["% del consumo"] = datos[CONSUMO] / total_kwh * 100 if total_kwh > 0 else 0
 
-        st.latex(r"E_i = \frac{P_i \times h_i \times d_i \times u_i}{1000}"
-                 r" \qquad C(E) = E \times \text{tarifa} + \text{cargo fijo}")
-
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Consumo mensual", f"{num(total_kwh)} kWh")
-        c2.metric("Costo mensual estimado", pesos(total_costo))
-        if total_kwh > 0:
-            mayor = datos.loc[datos[CONSUMO].idxmax()]
-            c3.metric("Artefacto que más gasta", str(mayor["Artefacto"]),
-                      f"{num(mayor['% del consumo'], 0)}% del consumo", delta_color="off")
+        with st.container(border=True):
+            st.subheader("Resultado del período")
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Consumo mensual", f"{num(total_kwh)} kWh")
+            c2.metric("Costo mensual estimado", pesos(total_costo))
+            c3.metric("Artefactos incluidos", len(datos))
+            if total_kwh > 0:
+                mayor = datos.loc[datos[CONSUMO].idxmax()]
+                st.caption(f"Mayor consumo: {mayor[NOMBRE]} · {num(mayor['% del consumo'], 0)} % del consumo estimado.")
 
         ranking = datos.sort_values(CONSUMO, ascending=False)
-        if not ranking.empty:
-            st.markdown("#### Ranking de gasto")
-            fig = px.bar(ranking, x=COSTO, y="Artefacto", orientation="h",
-                         text=ranking[COSTO].map(pesos), color_discrete_sequence=["#E8590C"])
-            fig.update_layout(yaxis={"categoryorder": "total ascending"}, height=60 + 45 * len(ranking),
-                              margin=dict(l=10, r=10, t=10, b=10), yaxis_title="")
-            st.plotly_chart(fig, width="stretch")
-            tabla = ranking.copy()
-            tabla[CONSUMO] = tabla[CONSUMO].map(num)
-            tabla[COSTO] = tabla[COSTO].map(pesos)
-            tabla["% del consumo"] = tabla["% del consumo"].map(lambda v: num(v, 0) + "%")
+        st.subheader("Gasto por artefacto")
+        fig = px.bar(ranking, x=COSTO, y=NOMBRE, orientation="h",
+                     text=ranking[COSTO].map(pesos), color_discrete_sequence=[COLOR_GRAFICOS])
+        fig.update_layout(yaxis={"categoryorder": "total ascending"}, height=60 + 45 * len(ranking),
+                          margin=dict(l=10, r=10, t=10, b=10), yaxis_title="")
+        st.plotly_chart(fig, width="stretch")
+        tabla = ranking.copy()
+        tabla[CONSUMO] = tabla[CONSUMO].map(num)
+        tabla[COSTO] = tabla[COSTO].map(pesos)
+        tabla["% del consumo"] = tabla["% del consumo"].map(lambda v: num(v, 0) + "%")
+        with st.expander("Ver detalle por artefacto"):
             st.dataframe(tabla, hide_index=True, width="stretch")
+    elif not editados.empty:
+        st.info("Completa los datos de al menos un artefacto para ver tu estimación.")
 
 # ---------------------------------------------------------------------------
 # 2. Comparar escenarios — multiplicación de matrices H × P
 # ---------------------------------------------------------------------------
 def mostrar_escenarios(datos, tarifa, cargo_fijo):
-    st.markdown("#### ¿Cuánto ahorras si cambias tus hábitos?")
-    if datos is None or datos.empty:
-        st.info("Completa los datos de tus artefactos para comparar escenarios.")
+    st.subheader("Simula un cambio en tus hábitos")
+    if datos.empty:
+        st.info("Agrega al menos un artefacto completo en «Mis artefactos» para comparar escenarios.")
         return
 
     st.caption("Edita las horas/día alternativas. Ambos escenarios usan los mismos días de uso por artefacto.")
@@ -172,7 +225,7 @@ def mostrar_escenarios(datos, tarifa, cargo_fijo):
         },
     )
     try:
-        H, H_mes, P = matrices_escenarios(datos, editados[HORAS_ALTERNATIVAS])
+        _, H_mes, P = matrices_escenarios(datos, editados[HORAS_ALTERNATIVAS])
     except ValueError as error:
         st.warning(str(error))
         return
@@ -192,21 +245,9 @@ def mostrar_escenarios(datos, tarifa, cargo_fijo):
 
     comp = pd.DataFrame({"Escenario": ["Uso actual", "Uso alternativo"], COSTO: costo})
     fig2 = px.bar(comp, x="Escenario", y=COSTO, text=comp[COSTO].map(pesos),
-                  color="Escenario", color_discrete_sequence=["#E8590C", "#2F9E44"])
+                  color="Escenario", color_discrete_sequence=[COLOR_GRAFICOS, "#2F6B58"])
     fig2.update_layout(showlegend=False, height=320, margin=dict(l=10, r=10, t=10, b=10))
     st.plotly_chart(fig2, width="stretch")
-
-    with st.expander("Ver el cálculo matricial"):
-        st.caption("Las filas corresponden al uso actual y al alternativo. P agrupa la potencia en kW por artefacto, "
-                   "considerando sus unidades.")
-        st.write("Consumo diario cuando se usan todos los artefactos")
-        st.latex(r"H \times P = " + matriz_latex(H) + r"\times" + matriz_latex(P)
-                 + "=" + matriz_latex(H @ P) + r"\ \text{kWh/día}")
-        st.write("Consumo mensual según los días de uso de cada artefacto")
-        st.latex(r"(H_{\mathrm{mes}})_{s,i}=H_{s,i}\,d_i")
-        st.latex(r"H_{\mathrm{mes}} \times P = " + matriz_latex(H_mes) + r"\times" + matriz_latex(P)
-                 + "=" + matriz_latex(consumos) + r"\ \text{kWh/mes}")
-
 
 with tab2:
     mostrar_escenarios(datos, tarifa, cargo_fijo)
@@ -215,7 +256,7 @@ with tab2:
 # 3. Proyección anual — sucesión geométrica y sumatoria
 # ---------------------------------------------------------------------------
 def mostrar_proyeccion(total_kwh, tarifa, cargo_fijo):
-    st.markdown("#### ¿Cuánto pagarás en los próximos meses?")
+    st.subheader("Estima el gasto de los próximos meses")
     st.caption("La proyección mantiene el consumo mensual y el cargo fijo. El alza se aplica a la tarifa por kWh.")
     col_a, col_b = st.columns(2)
     alza = col_a.number_input("Alza mensual estimada de la tarifa (%)", min_value=0.0, max_value=20.0, value=1.0, step=0.1)
@@ -226,30 +267,24 @@ def mostrar_proyeccion(total_kwh, tarifa, cargo_fijo):
     c_n, suma_formula = proyectar_gasto(total_kwh, tarifa, cargo_fijo, r, meses)
     sin_alza = c1_val * meses
 
-    st.caption("A es el cargo inicial por energía, F es el cargo fijo mensual y r es la tasa de alza mensual.")
-    if r == 0:
-        st.latex(r"c_n = A + F \qquad \sum_{n=1}^{m} c_n = m(A+F)")
-    else:
-        st.latex(r"c_n = A(1+r)^{n-1} + F \qquad \sum_{n=1}^{m} c_n = A\frac{(1+r)^m - 1}{r} + mF")
     c1, c2, c3 = st.columns(3)
-    c1.metric("Costo del mes 1 (c₁)", pesos(c1_val))
+    c1.metric("Costo del primer mes", pesos(c1_val))
     c2.metric(f"Gasto total en {meses} meses", pesos(suma_formula))
     c3.metric("Costo extra por el alza", pesos(suma_formula - sin_alza), f"vs {pesos(sin_alza)} sin alza", delta_color="off")
 
     proy = pd.DataFrame({"Mes": n, "Costo mensual ($)": c_n, "Acumulado ($)": np.cumsum(c_n)})
-    fig3 = px.bar(proy, x="Mes", y="Costo mensual ($)", color_discrete_sequence=["#E8590C"])
+    fig3 = px.bar(proy, x="Mes", y=COSTO, color_discrete_sequence=[COLOR_GRAFICOS])
     fig3.update_layout(height=320, margin=dict(l=10, r=10, t=10, b=10), xaxis=dict(dtick=1))
     st.plotly_chart(fig3, width="stretch")
-    with st.expander("Ver la sucesión mes a mes"):
+    with st.expander("Ver gasto mes a mes"):
         vista = proy.copy()
         vista["Costo mensual ($)"] = vista["Costo mensual ($)"].map(pesos)
         vista["Acumulado ($)"] = vista["Acumulado ($)"].map(pesos)
         st.dataframe(vista, hide_index=True, width="stretch")
-        st.caption(f"Comprobación: la suma mes a mes ({pesos(c_n.sum())}) coincide con la fórmula de la sumatoria ({pesos(suma_formula)}).")
 
 with tab3:
-    if datos is None:
-        st.info("Corrige los datos de tus artefactos para proyectar el gasto.")
+    if total_kwh is None:
+        st.info("Agrega al menos un artefacto completo en «Mis artefactos» para proyectar el gasto.")
     else:
         mostrar_proyeccion(total_kwh, tarifa, cargo_fijo)
 
@@ -258,16 +293,16 @@ with tab3:
 # 4. Comparar con la boleta — criterio de alerta
 # ---------------------------------------------------------------------------
 def mostrar_comparacion(estimado):
-    st.markdown("#### ¿Tu boleta coincide con lo estimado?")
-    st.caption("Ingresa el consumo en kWh de la boleta del mismo período.")
-    real = st.number_input("Consumo real según la boleta (kWh)", min_value=0.0, value=None, step=1.0)
+    st.subheader("Compara el consumo del mismo período")
+    real = st.number_input(
+        "Consumo real según la boleta (kWh)", min_value=0.0, value=None, step=1.0, placeholder="Ej. 136",
+    )
     if estimado is None:
-        st.info("Corrige los datos de tus artefactos para comparar con la boleta.")
+        st.info("Agrega al menos un artefacto completo en «Mis artefactos» para comparar.")
         return real
 
     limite = MARGEN_ALERTA * estimado
 
-    st.latex(r"\text{Alerta si: } \text{consumo real} > 1{,}15 \times \text{consumo estimado}")
     c1, c2, c3 = st.columns(3)
     c1.metric("Consumo estimado", f"{num(estimado)} kWh")
     c2.metric("Límite de tolerancia (15%)", f"{num(limite)} kWh")
@@ -287,19 +322,19 @@ def mostrar_comparacion(estimado):
 
 
 with tab4:
-    real = mostrar_comparacion(None if datos is None else total_kwh)
+    real = mostrar_comparacion(total_kwh)
 
 
 # ---------------------------------------------------------------------------
 # 5. Historial de comparaciones mensuales
 # ---------------------------------------------------------------------------
 with tab5:
-    st.markdown("#### Historial mensual")
+    st.subheader("Historial mensual")
     st.caption("Elige una fecha del mes que quieres registrar. Guarda la estimación actual junto al consumo de la "
                "boleta si lo ingresaste. Guardar el mismo mes actualiza su registro.")
     fecha = st.date_input("Fecha del mes a registrar")
     historial = st.session_state.setdefault("historial", {})
-    puede_guardar = fecha is not None and datos is not None and not datos.empty
+    puede_guardar = fecha is not None and total_kwh is not None
     if st.button("Guardar mes", key="guardar_mes", disabled=not puede_guardar):
         periodo = fecha.strftime("%Y-%m")
         historial[periodo] = {

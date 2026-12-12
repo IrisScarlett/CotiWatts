@@ -7,10 +7,12 @@ import pandas as pd
 
 CONSUMO = "Consumo (kWh/mes)"
 COSTO = "Costo mensual ($)"
+NOMBRE = "Artefacto"
 DIAS = "Días de uso"
 HORAS = "Horas/día"
 POTENCIA = "Potencia (W)"
 UNIDADES = "Unidades"
+CAMPOS_ARTEFACTO = (NOMBRE, POTENCIA, HORAS, DIAS, UNIDADES)
 
 
 def horas_validas(horas):
@@ -19,40 +21,42 @@ def horas_validas(horas):
 
 
 def preparar_artefactos(editados, dias_periodo, tarifa):
-    """Valida las filas del editor y calcula la energía y el cargo variable."""
-    # Las filas vacías que deja el editor se ignoran.
-    datos = editados.replace(r"^\s*$", np.nan, regex=True).dropna(how="all").copy()
-    datos["Artefacto"] = datos["Artefacto"].astype("string").str.strip()
-    if datos["Artefacto"].isna().any():
-        raise ValueError("Ingresa un nombre para cada artefacto con datos.")
+    """Devuelve los artefactos válidos y el motivo de exclusión de cada fila omitida."""
+    filas = editados.loc[:, list(CAMPOS_ARTEFACTO)]
+    validos = []
+    avisos = {}
+    for numero, *valores in filas.itertuples(name=None):
+        faltantes = [
+            campo for campo, valor in zip(CAMPOS_ARTEFACTO, valores)
+            if pd.isna(valor) or (isinstance(valor, str) and not valor.strip())
+        ]
+        if faltantes:
+            verbo = "falta el valor de" if len(faltantes) == 1 else "faltan los valores de"
+            avisos[numero] = f"{verbo} {', '.join(faltantes)}"
+            continue
 
-    try:
-        for columna in (POTENCIA, HORAS, DIAS, UNIDADES):
-            datos[columna] = pd.to_numeric(datos[columna])
-    except ValueError as error:
-        raise ValueError("Revisa que los datos de potencia, horas, días y unidades sean números.") from error
+        nombre, *magnitudes = valores
+        try:
+            potencia, horas, dias, unidades = map(float, magnitudes)
+        except (ValueError, TypeError, OverflowError):
+            avisos[numero] = "la potencia, las horas, los días y las unidades deben ser números"
+            continue
 
-    datos[DIAS] = datos[DIAS].fillna(dias_periodo)
-    datos[UNIDADES] = datos[UNIDADES].fillna(1)
+        if not math.isfinite(potencia) or potencia < 0:
+            avisos[numero] = "la potencia debe ser un número mayor o igual a cero"
+        elif not 0 <= horas <= 24:
+            avisos[numero] = "las horas por día deben estar entre 0 y 24"
+        elif not dias.is_integer() or not 0 <= dias <= dias_periodo:
+            avisos[numero] = f"los días de uso deben ser un número entero entre 0 y {dias_periodo}"
+        elif not unidades.is_integer() or unidades < 1:
+            avisos[numero] = "las unidades deben ser un número entero mayor o igual a 1"
+        else:
+            validos.append((numero, str(nombre).strip(), potencia, horas, int(dias), int(unidades)))
 
-    potencia = datos[POTENCIA].to_numpy(dtype=float)
-    horas = datos[HORAS].to_numpy(dtype=float)
-    dias = datos[DIAS].to_numpy(dtype=float)
-    unidades = datos[UNIDADES].to_numpy(dtype=float)
-    if not (np.isfinite(potencia) & (potencia >= 0)).all():
-        raise ValueError("Ingresa una potencia en watts mayor o igual a cero para cada artefacto.")
-    if not horas_validas(horas):
-        raise ValueError("Ingresa las horas diarias de cada artefacto con un valor entre 0 y 24.")
-    if not (np.isfinite(dias) & (dias == np.floor(dias)) & (dias >= 0) & (dias <= dias_periodo)).all():
-        raise ValueError(f"Ingresa días de uso enteros entre 0 y {dias_periodo} o deja la celda vacía.")
-    if not (np.isfinite(unidades) & (unidades == np.floor(unidades)) & (unidades >= 1)).all():
-        raise ValueError("La cantidad de unidades debe ser un número entero mayor o igual a 1.")
-
-    datos[DIAS] = dias.astype(int)
-    datos[UNIDADES] = unidades.astype(int)
-    datos[CONSUMO] = (potencia * unidades / 1000) * horas * dias
+    datos = pd.DataFrame(validos, columns=["N.º", *CAMPOS_ARTEFACTO]).set_index("N.º")
+    datos[CONSUMO] = datos[POTENCIA] / 1000 * datos[HORAS] * datos[DIAS] * datos[UNIDADES]
     datos[COSTO] = datos[CONSUMO] * tarifa
-    return datos
+    return datos, avisos
 
 
 def matrices_escenarios(datos, horas_alternativas):

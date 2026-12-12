@@ -6,10 +6,15 @@ import unittest
 from streamlit.testing.v1 import AppTest
 
 
+def abrir_app():
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    return AppTest.from_file(str(app_path)).run()
+
+
 class CotiWattsTest(unittest.TestCase):
     def setUp(self):
-        app_path = Path(__file__).resolve().parents[1] / "app.py"
-        self.app = AppTest.from_file(str(app_path)).run()
+        self.app = abrir_app()
+        self.app.button(key="cargar_ejemplo").click().run()
         self.assertFalse(self.app.exception)
 
     def metricas(self):
@@ -26,6 +31,24 @@ class CotiWattsTest(unittest.TestCase):
 
     def clave_escenario(self):
         return next(clave for clave in self.app.session_state.filtered_state if clave.startswith("editor_ahorro_"))
+
+    def clave_artefactos(self):
+        return next(clave for clave in self.app.session_state.filtered_state if clave.startswith("editor_artefactos_"))
+
+    def test_inicio_con_formulario_vacio_y_placeholders_especificos(self):
+        app = abrir_app()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.metric)
+        self.assertTrue(app.button(key="guardar_mes").disabled)
+        self.assertEqual(app.text_input(key="nuevo_nombre").proto.placeholder, "Ej. Refrigerador")
+        placeholders = {
+            "nueva_potencia": "Ej. 150", "nuevas_horas": "Ej. 8", "nuevos_dias": "Ej. 30", "nuevas_unidades": "Ej. 1",
+        }
+        for clave, placeholder in placeholders.items():
+            with self.subTest(clave=clave):
+                campo = app.number_input(key=clave)
+                self.assertIsNone(campo.value)
+                self.assertEqual(campo.proto.placeholder, placeholder)
 
     def test_resultados_del_informe_y_boleta_inicial_en_blanco(self):
         self.ingresar_numero("Tarifa ($ por kWh)", 293.3)
@@ -53,7 +76,7 @@ class CotiWattsTest(unittest.TestCase):
         self.assertEqual(metricas["Uso alternativo"], "118,2 kWh/mes")
 
     def test_admite_artefactos_con_el_mismo_nombre(self):
-        self.editar_filas("editor_artefactos", {1: {"Artefacto": "Estufa eléctrica"}})
+        self.editar_filas(self.clave_artefactos(), {1: {"Artefacto": "Estufa eléctrica"}})
         self.assertEqual(self.metricas()["Uso actual"], "211,2 kWh/mes")
 
     def test_entrada_invalida_impide_mostrar_resultados_del_escenario(self):
@@ -62,19 +85,36 @@ class CotiWattsTest(unittest.TestCase):
         self.assertIn("entre 0 y 24", self.app.warning[0].value)
 
     def test_dias_individuales_se_reflejan_en_ambas_pestanas(self):
-        self.editar_filas("editor_artefactos", {0: {"Días de uso": 15}})
+        self.editar_filas(self.clave_artefactos(), {0: {"Días de uso": 15}})
         metricas = self.metricas()
         self.assertEqual(metricas["Consumo mensual"], "151,2 kWh")
         self.assertEqual(metricas["Uso actual"], "151,2 kWh/mes")
         self.assertEqual(metricas["Uso alternativo"], "118,2 kWh/mes")
 
-    def test_horas_invalidas_de_un_artefacto_impiden_guardar(self):
-        self.editar_filas("editor_artefactos", {0: {"Horas/día": 25.0}})
-        self.assertNotIn("Consumo mensual", self.metricas())
-        self.assertTrue(self.app.button(key="guardar_mes").disabled)
+    def test_horas_invalidas_excluyen_solo_al_artefacto_afectado(self):
+        self.editar_filas(self.clave_artefactos(), {0: {"Horas/día": 25.0}})
+        self.assertEqual(self.metricas()["Consumo mensual"], "91,2 kWh")
+        self.assertFalse(self.app.button(key="guardar_mes").disabled)
+        self.assertIn("artefacto n.º 1", self.app.warning[0].value)
         self.assertIn("entre 0 y 24", self.app.warning[0].value)
 
-    def test_proyeccion_con_cargo_fijo_y_formula_para_tasa_cero(self):
+    def test_artefacto_agregado_incompleto_se_incluye_al_completarlo(self):
+        self.app.text_input(key="nuevo_nombre").set_value("Ventilador")
+        self.app.number_input(key="nueva_potencia").set_value(100.0)
+        self.app.number_input(key="nuevas_horas").set_value(2.0)
+        self.app.number_input(key="nuevas_unidades").set_value(1)
+        next(b for b in self.app.button if b.label == "Agregar a mi lista").click().run()
+        self.assertFalse(self.app.exception)
+        self.assertEqual(self.metricas()["Consumo mensual"], "211,2 kWh")
+        self.assertEqual(self.metricas()["Uso actual"], "211,2 kWh/mes")
+        self.assertEqual(self.metricas()["Gasto total en 12 meses"], "$632.137")
+        self.assertEqual(self.app.warning[0].value,
+                         "El artefacto n.º 7 no se está considerando en el cálculo porque falta el valor de Días de uso.")
+        self.editar_filas(self.clave_artefactos(), {6: {"Días de uso": 10}})
+        self.assertFalse(self.app.warning)
+        self.assertEqual(self.metricas()["Consumo mensual"], "213,2 kWh")
+
+    def test_proyeccion_con_cargo_fijo_y_tasa_cero_sin_formulas_visibles(self):
         self.ingresar_numero("Cargo fijo mensual ($)", 5000.0)
         self.app.run()
         self.assertEqual(self.metricas()["Gasto total en 12 meses"], "$692.137")
@@ -82,7 +122,7 @@ class CotiWattsTest(unittest.TestCase):
         self.ingresar_numero("Alza mensual estimada de la tarifa (%)", 0.0)
         self.app.run()
         self.assertEqual(self.metricas()["Costo extra por el alza"], "$0")
-        self.assertTrue(any(r"m(A+F)" in formula.value for formula in self.app.latex))
+        self.assertFalse(self.app.latex)
 
     def test_boleta_en_el_limite_y_sobre_el_limite(self):
         self.ingresar_numero("Consumo real según la boleta (kWh)", 242.88)
